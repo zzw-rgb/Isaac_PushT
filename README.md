@@ -1,135 +1,196 @@
-# Template for Isaac Lab Projects
+# Isaac PushT
 
-## Overview
+这是一个 Isaac Lab external extension 形式的 PushT 任务：Franka 机械臂末端挂载推杆，把桌面上的 T 形块推到目标 T 区域。
 
-This project/repository serves as a template for building projects or extensions based on Isaac Lab.
-It allows you to develop in an isolated environment, outside of the core Isaac Lab repository.
+当前 RL 策略输入是状态量，不是图像。完整训练任务里保留腕部 D435i 风格 RGB 相机和顶视 RGB 相机，后续可继续扩展视觉策略或数据采集。
 
-**Key Features:**
+## 先进入环境
 
-- `Isolation` Work outside the core Isaac Lab repository, ensuring that your development efforts remain self-contained.
-- `Flexibility` This template is set up to allow your code to be run as an extension in Omniverse.
-
-**Keywords:** extension, template, isaaclab
-
-## Installation
-
-- Install Isaac Lab by following the [installation guide](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html).
-  We recommend using the conda or uv installation as it simplifies calling Python scripts from the terminal.
-
-- Clone or copy this project/repository separately from the Isaac Lab installation (i.e. outside the `IsaacLab` directory):
-
-- Using a python interpreter that has Isaac Lab installed, install the library in editable mode using:
-
-    ```bash
-    # use 'PATH_TO_isaaclab.sh|bat -p' instead of 'python' if Isaac Lab is not installed in Python venv or conda
-    python -m pip install -e source/Isaac_PushT
-
-- Verify that the extension is correctly installed by:
-
-    - Listing the available tasks:
-
-        Note: It the task name changes, it may be necessary to update the search pattern `"Template-"`
-        (in the `scripts/list_envs.py` file) so that it can be listed.
-
-        ```bash
-        # use 'FULL_PATH_TO_isaaclab.sh|bat -p' instead of 'python' if Isaac Lab is not installed in Python venv or conda
-        python scripts/list_envs.py
-        ```
-
-    - Running a task:
-
-        ```bash
-        # use 'FULL_PATH_TO_isaaclab.sh|bat -p' instead of 'python' if Isaac Lab is not installed in Python venv or conda
-        python scripts/<RL_LIBRARY>/train.py --task=<TASK_NAME>
-        ```
-
-    - Running a task with dummy agents:
-
-        These include dummy agents that output zero or random agents. They are useful to ensure that the environments are configured correctly.
-
-        - Zero-action agent
-
-            ```bash
-            # use 'FULL_PATH_TO_isaaclab.sh|bat -p' instead of 'python' if Isaac Lab is not installed in Python venv or conda
-            python scripts/zero_agent.py --task=<TASK_NAME>
-            ```
-        - Random-action agent
-
-            ```bash
-            # use 'FULL_PATH_TO_isaaclab.sh|bat -p' instead of 'python' if Isaac Lab is not installed in Python venv or conda
-            python scripts/random_agent.py --task=<TASK_NAME>
-            ```
-
-### Set up IDE (Optional)
-
-To setup the IDE, please follow these instructions:
-
-- Run VSCode Tasks, by pressing `Ctrl+Shift+P`, selecting `Tasks: Run Task` and running the `setup_python_env` in the drop down menu.
-  When running this task, you will be prompted to add the absolute path to your Isaac Sim installation.
-
-If everything executes correctly, it should create a file .python.env in the `.vscode` directory.
-The file contains the python paths to all the extensions provided by Isaac Sim and Omniverse.
-This helps in indexing all the python modules for intelligent suggestions while writing code.
-
-### Setup as Omniverse Extension (Optional)
-
-We provide an example UI extension that will load upon enabling your extension defined in `source/Isaac_PushT/Isaac_PushT/ui_extension_example.py`.
-
-To enable your extension, follow these steps:
-
-1. **Add the search path of this project/repository** to the extension manager:
-    - Navigate to the extension manager using `Window` -> `Extensions`.
-    - Click on the **Hamburger Icon**, then go to `Settings`.
-    - In the `Extension Search Paths`, enter the absolute path to the `source` directory of this project/repository.
-    - If not already present, in the `Extension Search Paths`, enter the path that leads to Isaac Lab's extension directory directory (`IsaacLab/source`)
-    - Click on the **Hamburger Icon**, then click `Refresh`.
-
-2. **Search and enable your extension**:
-    - Find your extension under the `Third Party` category.
-    - Toggle it to enable your extension.
-
-## Code formatting
-
-We have a pre-commit template to automatically format your code.
-To install pre-commit:
+下面所有命令都从本仓库根目录执行：
 
 ```bash
-pip install pre-commit
+source /home/ubuntu/miniconda3/etc/profile.d/conda.sh
+conda activate Isaac_PushT
+cd /home/ubuntu/EmbodiedAI/Isaac_PushT
 ```
 
-Then you can run pre-commit with:
+不要直接用 `python scripts/...` 跑 Isaac Lab 脚本，要通过 Isaac Lab 的启动脚本：
 
 ```bash
-pre-commit run --all-files
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p <script.py> <args>
 ```
 
-## Troubleshooting
+## 安装
 
-### Pylance Missing Indexing of Extensions
+第一次使用或改了 extension 元信息后执行：
 
-In some VsCode versions, the indexing of part of the extensions is missing.
-In this case, add the path to your extension in `.vscode/settings.json` under the key `"python.analysis.extraPaths"`.
-
-```json
-{
-    "python.analysis.extraPaths": [
-        "<path-to-ext-repo>/source/Isaac_PushT"
-    ]
-}
+```bash
+python -m pip install -e source/Isaac_PushT
 ```
 
-### Pylance Crash
+确认 editable 安装位置：
 
-If you encounter a crash in `pylance`, it is probable that too many files are indexed and you run out of memory.
-A possible solution is to exclude some of omniverse packages that are not used in your project.
-To do so, modify `.vscode/settings.json` and comment out packages under the key `"python.analysis.extraPaths"`
-Some examples of packages that can likely be excluded are:
-
-```json
-"<path-to-isaac-sim>/extscache/omni.anim.*"         // Animation packages
-"<path-to-isaac-sim>/extscache/omni.kit.*"          // Kit UI tools
-"<path-to-isaac-sim>/extscache/omni.graph.*"        // Graph UI tools
-"<path-to-isaac-sim>/extscache/omni.services.*"     // Services tools
-...
+```bash
+python -m pip show Isaac_PushT
 ```
+
+## 任务 ID
+
+| 任务 | 用途 |
+| --- | --- |
+| `Isaac-Pusht-v0` | 训练 / 完整场景，默认并行环境较多，包含相机配置。 |
+| `Isaac-Pusht-Play-v0` | GUI 回放 / 调试，默认 1 个环境，关闭 tiled camera 传感器减轻渲染压力。 |
+
+## 检查脚本参数
+
+这些命令只打印帮助，不会启动仿真：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/skrl/train.py --help
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/skrl/play.py --help
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/zero_agent.py --help
+```
+
+## 环境冒烟测试
+
+这个命令会启动一个 headless 环境并持续运行。看到 observation/action space 打印出来后，用 `Ctrl+C` 停止即可。
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/zero_agent.py \
+  --task Isaac-Pusht-Play-v0 \
+  --num_envs 1 \
+  --headless
+```
+
+完整训练环境的随机动作测试：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/random_agent.py \
+  --task Isaac-Pusht-v0 \
+  --num_envs 1 \
+  --headless
+```
+
+## 训练
+
+调试时先用少量环境：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/skrl/train.py \
+  --task Isaac-Pusht-v0 \
+  --num_envs 8 \
+  --max_iterations 500 \
+  --headless \
+  --device cuda:0
+```
+
+恢复训练：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/skrl/train.py \
+  --task Isaac-Pusht-v0 \
+  --num_envs 8 \
+  --max_iterations 500 \
+  --checkpoint logs/skrl/pusht/<run>/checkpoints/<checkpoint>.pt \
+  --headless \
+  --device cuda:0
+```
+
+checkpoint 默认写到：
+
+```text
+logs/skrl/pusht/<timestamp>_ppo_torch/checkpoints/
+```
+
+可以用下面命令查已有 checkpoint：
+
+```bash
+find logs/skrl/pusht -path "*/checkpoints/*.pt" -print
+```
+
+## 回放
+
+只想打开界面看环境，不需要 checkpoint，用 zero agent：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/zero_agent.py \
+  --task Isaac-Pusht-Play-v0 \
+  --num_envs 1 \
+  --device cuda:0
+```
+
+要回放训练好的策略，必须先有 checkpoint。先查看真实 checkpoint 路径：
+
+```bash
+find logs/skrl/pusht -path "*/checkpoints/*.pt" -print
+```
+
+然后把下面命令里的 `<run>` 和 `<checkpoint>` 换成真实目录名和文件名。GUI 回放不要加 `--headless`：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/skrl/play.py \
+  --task Isaac-Pusht-Play-v0 \
+  --num_envs 1 \
+  --checkpoint logs/skrl/pusht/<run>/checkpoints/<checkpoint>.pt \
+  --real-time \
+  --device cuda:0
+```
+
+录制回放视频：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/skrl/play.py \
+  --task Isaac-Pusht-Play-v0 \
+  --num_envs 1 \
+  --checkpoint logs/skrl/pusht/<run>/checkpoints/<checkpoint>.pt \
+  --video \
+  --video_length 200 \
+  --headless \
+  --device cuda:0
+```
+
+## 主要文件
+
+```text
+source/Isaac_PushT/Isaac_PushT/tasks/manager_based/isaac_pusht/
+├── __init__.py              # Gym 任务注册
+├── pusht_env_cfg.py         # 场景、MDP、相机、Play 配置
+├── mdp/mdp_custom.py        # 自定义观测、奖励、reset、成功判定
+├── assets/                  # t_block.usd / goal_tee.usd
+└── agents/skrl_ppo_cfg.yaml # PPO 配置
+
+scripts/
+├── skrl/train.py
+├── skrl/play.py
+├── zero_agent.py
+└── random_agent.py
+```
+
+## 常见问题
+
+### `No module named isaaclab`
+
+没有激活 `Isaac_PushT` conda 环境，或者没有通过 `isaaclab.sh -p` 启动。
+
+### `No module named pxr`
+
+不要用普通 `python` 直接 import / 运行 Isaac Lab 环境。运行仿真脚本必须用：
+
+```bash
+/home/ubuntu/EmbodiedAI/IsaacLab/isaaclab.sh -p scripts/zero_agent.py \
+  --task Isaac-Pusht-Play-v0 \
+  --num_envs 1 \
+  --headless
+```
+
+### play 不显示界面
+
+使用 `Isaac-Pusht-Play-v0`，并且不要加 `--headless`。如果是在远程服务器上，还需要确认当前会话有可用显示或使用 Isaac Sim livestream。
+
+### camera / `enable_cameras` 报错
+
+仓库里的 `scripts/skrl/train.py`、`scripts/skrl/play.py`、`scripts/zero_agent.py` 和 `scripts/random_agent.py` 已经在启动 App 前设置了 `args_cli.enable_cameras = True`。
+
+### GoalTee negative mass / inertia warning
+
+goal tee 目前只是无碰撞目标可视化对象，这个 warning 不影响当前训练和回放。

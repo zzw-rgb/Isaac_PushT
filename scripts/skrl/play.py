@@ -64,9 +64,8 @@ parser.add_argument("--real-time", action="store_true", default=False, help="Run
 AppLauncher.add_app_launcher_args(parser)
 # parse the arguments
 args_cli, hydra_args = parser.parse_known_args()
-# always enable cameras to record video
-if args_cli.video:
-    args_cli.enable_cameras = True
+# Isaac-Pusht 场景含 TiledCamera，须在 App 启动时打开渲染（与是否 --video 无关）
+args_cli.enable_cameras = True
 
 # clear out sys.argv for Hydra
 sys.argv = [sys.argv[0]] + hydra_args
@@ -134,7 +133,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, expe
     train_task_name = task_name.replace("-Play", "")
 
     # override configurations with non-hydra CLI arguments
-    env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
+    env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else 1
     env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
 
     # configure the ML framework into the global skrl variable
@@ -163,9 +162,20 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, expe
     elif args_cli.checkpoint:
         resume_path = os.path.abspath(args_cli.checkpoint)
     else:
-        resume_path = get_checkpoint_path(
-            log_root_path, run_dir=f".*_{algorithm}_{args_cli.ml_framework}", other_dirs=["checkpoints"]
-        )
+        if not os.path.isdir(log_root_path):
+            print(f"[ERROR] No checkpoint directory found: {log_root_path}")
+            print("[INFO] Train a policy first, or pass an existing model with --checkpoint.")
+            print("[INFO] To view the environment without a policy, run scripts/zero_agent.py instead.")
+            return
+        try:
+            resume_path = get_checkpoint_path(
+                log_root_path, run_dir=f".*_{algorithm}_{args_cli.ml_framework}", other_dirs=["checkpoints"]
+            )
+        except ValueError as err:
+            print(f"[ERROR] {err}")
+            print("[INFO] Train a policy first, or pass an existing model with --checkpoint.")
+            print("[INFO] To view the environment without a policy, run scripts/zero_agent.py instead.")
+            return
     log_dir = os.path.dirname(os.path.dirname(resume_path))
 
     # set the log directory for the environment (works for all environment types)
