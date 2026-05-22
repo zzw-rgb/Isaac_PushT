@@ -170,37 +170,6 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         ),
     )
 
-
-# -----------------------------------------------------------------------------
-# Command 配置
-# -----------------------------------------------------------------------------
-@configclass
-class CommandsCfg:
-    """任务目标命令。
-
-    当前仍保留 Lift-Cube 的 object_pose command，
-    主要是为了减少一次性改动，保证环境先跑通。
-
-    后续如果 observation 和 reward 都完全改成 Push-T 逻辑，
-    这一部分可以删除。
-    """
-
-    object_pose = mdp.UniformPoseCommandCfg(
-        asset_name="robot",
-        body_name=MISSING,
-        resampling_time_range=(5.0, 5.0),
-        debug_vis=False,
-        ranges=mdp.UniformPoseCommandCfg.Ranges(
-            pos_x=(0.4, 0.6),
-            pos_y=(-0.25, 0.25),
-            pos_z=(0.25, 0.5),
-            roll=(0.0, 0.0),
-            pitch=(0.0, 0.0),
-            yaw=(0.0, 0.0),
-        ),
-    )
-
-
 # -----------------------------------------------------------------------------
 # Action 配置
 # -----------------------------------------------------------------------------
@@ -466,7 +435,6 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
 
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
-    commands: CommandsCfg = CommandsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     events: EventCfg = EventCfg()
@@ -521,9 +489,6 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
             open_command_expr={"panda_finger_.*": 0.0},
             close_command_expr={"panda_finger_.*": 0.0},
         )
-
-        # 暂时保留 command 绑定，后续删除 CommandsCfg 时一起删掉
-        self.commands.object_pose.body_name = "panda_hand"
 
         # ---------------------------------------------------------------------
         # PushT 目标区域：goal tee
