@@ -43,6 +43,9 @@ import isaaclab_tasks.manager_based.manipulation.lift.mdp as mdp
 
 # 导入 Push-T 自定义奖励和终止函数。
 from .mdp.mdp_custom import (
+    tcp_pose_w,
+    object_pose_w,
+    goal_pose_w,
     tcp_object_distance_reward,
     object_goal_distance_reward,
     object_goal_yaw_reward,
@@ -223,12 +226,20 @@ class ActionsCfg:
 class ObservationsCfg:
     """观测配置。
 
-    当前 observation 还保留一部分 Lift-Cube 模板内容。
-    后续可以继续改成：
+    当前 Push-T observation 包含：
+    - Franka 关节位置
+    - Franka 关节速度
+    - 推杆末端 TCP 位姿
     - T-block 位姿
     - goal tee 位姿
-    - TCP 位姿
     - 上一帧动作
+
+    这样策略可以知道：
+    1. 机器人当前状态
+    2. 推杆在哪里
+    3. T-block 在哪里
+    4. 目标区域在哪里
+    5. 上一步动作是什么
     """
 
     @configclass
@@ -241,20 +252,35 @@ class ObservationsCfg:
         # Franka 关节速度
         joint_vel = ObsTerm(func=mdp.joint_vel_rel)
 
-        # T-block 相对机器人根节点的位置
-        object_position = ObsTerm(func=mdp.object_position_in_robot_root_frame)
+        # 推杆末端 TCP 的世界坐标位姿
+        # 返回 [x, y, z, qw, qx, qy, qz]
+        tcp_pose = ObsTerm(
+            func=tcp_pose_w,
+            params={"sensor_cfg": SceneEntityCfg("ee_frame")},
+        )
 
-        # 暂时保留旧 command observation，后续可删除
-        target_object_position = ObsTerm(
-            func=mdp.generated_commands,
-            params={"command_name": "object_pose"},
+        # T-block 的世界坐标位姿
+        # 返回 [x, y, z, qw, qx, qy, qz]
+        object_pose = ObsTerm(
+            func=object_pose_w,
+            params={"object_cfg": SceneEntityCfg("object")},
+        )
+
+        # goal tee 的世界坐标位姿
+        # 返回 [x, y, z, qw, qx, qy, qz]
+        goal_pose = ObsTerm(
+            func=goal_pose_w,
+            params={"goal_cfg": SceneEntityCfg("goal_tee")},
         )
 
         # 上一帧动作
         actions = ObsTerm(func=mdp.last_action)
 
         def __post_init__(self):
+            # 调试阶段先关闭观测噪声
             self.enable_corruption = False
+
+            # 把所有 observation term 拼成一个向量
             self.concatenate_terms = True
 
     policy: PolicyCfg = PolicyCfg()
@@ -294,48 +320,13 @@ class EventCfg:
 # -----------------------------------------------------------------------------
 @configclass
 class RewardsCfg:
-    """奖励配置。
-
-    旧的 Lift-Cube 奖励已经全部关掉。
-    新增 Push-T 奖励：
+    """
+    奖励配置
     - 推杆 TCP 靠近 T-block
     - T-block 靠近 goal tee
     - T-block 朝向对齐 goal tee
     - 成功额外奖励
     """
-
-    # 旧 Lift-Cube reward：全部关闭
-    reaching_object = RewTerm(
-        func=mdp.object_ee_distance,
-        params={"std": 0.1},
-        weight=0.0,
-    )
-
-    lifting_object = RewTerm(
-        func=mdp.object_is_lifted,
-        params={"minimal_height": 0.04},
-        weight=0.0,
-    )
-
-    object_goal_tracking = RewTerm(
-        func=mdp.object_goal_distance,
-        params={
-            "std": 0.3,
-            "minimal_height": 0.04,
-            "command_name": "object_pose",
-        },
-        weight=0.0,
-    )
-
-    object_goal_tracking_fine_grained = RewTerm(
-        func=mdp.object_goal_distance,
-        params={
-            "std": 0.05,
-            "minimal_height": 0.04,
-            "command_name": "object_pose",
-        },
-        weight=0.0,
-    )
 
     # 推杆 TCP 靠近 T-block
     tcp_object_distance = RewTerm(
@@ -540,7 +531,7 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.goal_tee = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/GoalTee",
             init_state=RigidObjectCfg.InitialStateCfg(
-                pos=[0.50, 0.0, 0.01],
+                pos=[0.70, 0.0, 0.03],
                 rot=[1.0, 0.0, 0.0, 0.0],
             ),
             spawn=UsdFileCfg(

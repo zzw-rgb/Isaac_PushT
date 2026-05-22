@@ -27,7 +27,35 @@ def tcp_pose_w(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg) -> torch.Tens
 
     return torch.cat([tcp_pos, tcp_quat], dim=-1)
 
+def object_pose_w(env: ManagerBasedRLEnv, object_cfg: SceneEntityCfg) -> torch.Tensor:
+    """读取 T-block 的世界坐标位姿。
 
+    返回：
+        [x, y, z, qw, qx, qy, qz]
+    """
+
+    object_asset = env.scene[object_cfg.name]
+
+    pos = object_asset.data.root_pos_w
+    quat = object_asset.data.root_quat_w
+
+    return torch.cat([pos, quat], dim=-1)
+
+
+def goal_pose_w(env: ManagerBasedRLEnv, goal_cfg: SceneEntityCfg) -> torch.Tensor:
+    """读取 goal tee 的世界坐标位姿。
+
+    返回：
+        [x, y, z, qw, qx, qy, qz]
+    """
+
+    goal_asset = env.scene[goal_cfg.name]
+
+    pos = goal_asset.data.root_pos_w
+    quat = goal_asset.data.root_quat_w
+
+    return torch.cat([pos, quat], dim=-1)
+    
 # -----------------------------------------------------------------------------
 # Reward functions
 # -----------------------------------------------------------------------------
