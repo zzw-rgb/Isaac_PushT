@@ -3,13 +3,16 @@
 
 """Isaac PushT 环境配置文件。
 
-当前阶段目标：
-1. 先搭出 Franka + 桌子 + cube 的基础操作环境。
-2. 使用 IK 末端位姿控制，而不是关节位置控制。
-3. 暂时保留 Lift-Cube 的奖励、终止和 reset 逻辑，确保环境能跑通。
-4. 后续再逐步把 cube 替换成 T block，把 lift 任务改成 push 任务。
+当前版本目标：
+1. 使用 Franka Panda 作为操作机械臂。
+2. 在桌面上放置可推动的 T-block。
+3. 在桌面上放置 goal tee 作为目标区域。
+4. 在 panda_hand 下方挂载 push stick，作为推动 T-block 的工具。
+5. 使用 IK 控制推杆末端 TCP。
+6. 使用自定义 Push-T reward 替换 Lift-Cube reward。
 """
 
+import os
 from dataclasses import MISSING
 
 import isaaclab.sim as sim_utils
@@ -34,16 +37,41 @@ from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab_assets.robots.franka import FRANKA_PANDA_HIGH_PD_CFG
 
-# 现阶段先复用 Isaac Lab 官方 Lift 任务的 MDP 函数。
-# 后续 PushT 化时，我们会逐步替换成自己的 mdp 函数。
+# 暂时继续使用 Isaac Lab 官方 Lift 任务里已有的一些通用 MDP 函数，
+# 例如 joint_pos、joint_vel、last_action、time_out 等。
 import isaaclab_tasks.manager_based.manipulation.lift.mdp as mdp
+
+# 导入 Push-T 自定义奖励和终止函数。
+from .mdp.mdp_custom import (
+    tcp_object_distance_reward,
+    object_goal_distance_reward,
+    object_goal_yaw_reward,
+    object_goal_reached_reward,
+    success_termination,
+)
+
+
+# -----------------------------------------------------------------------------
+# 路径与常量
+# -----------------------------------------------------------------------------
+BASE_DIR = os.path.dirname(__file__)
+ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+
+# PushT 推杆参数
+STICK_RADIUS = 0.006
+STICK_HEIGHT = 0.18
+STICK_OFFSET_Z = 0.09
+
+TCP_BALL_RADIUS = 0.012
+TCP_BALL_OFFSET_Z = STICK_HEIGHT / 2
+
+# IK 控制点移动到推杆末端 TCP
+TCP_OFFSET_Z = STICK_OFFSET_Z + TCP_BALL_OFFSET_Z
 
 
 # -----------------------------------------------------------------------------
 # 场景配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class ObjectTableSceneCfg(InteractiveSceneCfg):
     """桌面操作场景。
@@ -53,20 +81,23 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
     - 桌子
     - 地面
     - 灯光
-    - cube 刚体物体
-    - 末端执行器 frame 传感器
-
-    robot / object / ee_frame 会在 IsaacPushtEnvCfg.__post_init__() 里具体赋值。
+    - T-block
+    - goal tee
+    - push stick
+    - TCP frame 传感器
     """
 
-    # 机器人：后面填 Franka
+    # Franka 机器人
     robot: ArticulationCfg = MISSING
 
-    # 末端执行器 frame：用于读取 panda_hand / TCP 位姿
+    # 推杆末端 TCP frame 传感器
     ee_frame: FrameTransformerCfg = MISSING
 
-    # 操作物体：当前先用官方 cube，后续换成 T block
+    # 可推动的 T-block
     object: RigidObjectCfg = MISSING
+
+    # PushT 目标区域 goal tee
+    goal_tee: RigidObjectCfg = MISSING
 
     # 桌子
     table = AssetBaseCfg(
@@ -98,28 +129,64 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         ),
     )
 
+    # 推杆：固定在 panda_hand 下方
+    push_stick = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/panda_hand/push_stick",
+        init_state=AssetBaseCfg.InitialStateCfg(
+            pos=(0.0, 0.0, STICK_OFFSET_Z),
+            rot=(1.0, 0.0, 0.0, 0.0),
+        ),
+        spawn=sim_utils.CylinderCfg(
+            radius=STICK_RADIUS,
+            height=STICK_HEIGHT,
+            axis="Z",
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color=(0.9, 0.9, 0.9),
+            ),
+            collision_props=sim_utils.CollisionPropertiesCfg(
+                collision_enabled=True,
+            ),
+        ),
+    )
+
+    # TCP 小球：放在推杆末端，方便观察接触点
+    tcp_ball = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/panda_hand/push_stick/tcp_ball",
+        init_state=AssetBaseCfg.InitialStateCfg(
+            pos=(0.0, 0.0, TCP_BALL_OFFSET_Z),
+            rot=(1.0, 0.0, 0.0, 0.0),
+        ),
+        spawn=sim_utils.SphereCfg(
+            radius=TCP_BALL_RADIUS,
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color=(0.02, 0.02, 0.02),
+            ),
+            collision_props=sim_utils.CollisionPropertiesCfg(
+                collision_enabled=True,
+            ),
+        ),
+    )
+
 
 # -----------------------------------------------------------------------------
 # Command 配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class CommandsCfg:
     """任务目标命令。
 
-    当前暂时沿用 Lift-Cube 的目标位姿命令：
-    给 cube 生成一个空中的目标位置。
+    当前仍保留 Lift-Cube 的 object_pose command，
+    主要是为了减少一次性改动，保证环境先跑通。
 
-    后续 PushT 不再需要 lift target pose，
-    会改成固定的 goal tee 区域。
+    后续如果 observation 和 reward 都完全改成 Push-T 逻辑，
+    这一部分可以删除。
     """
 
     object_pose = mdp.UniformPoseCommandCfg(
         asset_name="robot",
-        body_name=MISSING,  # 后面设置为 panda_hand
+        body_name=MISSING,
         resampling_time_range=(5.0, 5.0),
-        debug_vis=True,
+        debug_vis=False,
         ranges=mdp.UniformPoseCommandCfg.Ranges(
             pos_x=(0.4, 0.6),
             pos_y=(-0.25, 0.25),
@@ -134,17 +201,15 @@ class CommandsCfg:
 # -----------------------------------------------------------------------------
 # Action 配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class ActionsCfg:
     """动作空间配置。
 
-    当前使用：
-    - arm_action：Franka 末端 IK pose 控制
-    - gripper_action：夹爪开合
+    arm_action：
+        使用 IK 控制推杆末端 TCP 位姿。
 
-    后续 PushT 会把 gripper 固定闭合，并把真正动作聚焦到 TCP pose。
+    gripper_action：
+        Push-T 不需要夹爪开合，所以固定闭合。
     """
 
     arm_action: DifferentialInverseKinematicsActionCfg = MISSING
@@ -154,11 +219,17 @@ class ActionsCfg:
 # -----------------------------------------------------------------------------
 # Observation 配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class ObservationsCfg:
-    """观测配置。"""
+    """观测配置。
+
+    当前 observation 还保留一部分 Lift-Cube 模板内容。
+    后续可以继续改成：
+    - T-block 位姿
+    - goal tee 位姿
+    - TCP 位姿
+    - 上一帧动作
+    """
 
     @configclass
     class PolicyCfg(ObsGroup):
@@ -170,10 +241,10 @@ class ObservationsCfg:
         # Franka 关节速度
         joint_vel = ObsTerm(func=mdp.joint_vel_rel)
 
-        # cube 相对机器人根节点的位置
+        # T-block 相对机器人根节点的位置
         object_position = ObsTerm(func=mdp.object_position_in_robot_root_frame)
 
-        # 当前任务生成的目标位置
+        # 暂时保留旧 command observation，后续可删除
         target_object_position = ObsTerm(
             func=mdp.generated_commands,
             params={"command_name": "object_pose"},
@@ -183,10 +254,7 @@ class ObservationsCfg:
         actions = ObsTerm(func=mdp.last_action)
 
         def __post_init__(self):
-            # 调试阶段关闭观测噪声，先保证环境稳定
             self.enable_corruption = False
-
-            # 把多个 observation term 拼成一个向量
             self.concatenate_terms = True
 
     policy: PolicyCfg = PolicyCfg()
@@ -195,8 +263,6 @@ class ObservationsCfg:
 # -----------------------------------------------------------------------------
 # Reset / Event 配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class EventCfg:
     """reset 事件配置。"""
@@ -207,21 +273,18 @@ class EventCfg:
         mode="reset",
     )
 
-    # 随机化 cube 初始位置
+    # 随机化 T-block 初始位置和朝向
     reset_object_position = EventTerm(
         func=mdp.reset_root_state_uniform,
         mode="reset",
         params={
             "pose_range": {
-                "x": (-0.1, 0.1),
-                "y": (-0.25, 0.25),
-                "z": (0.0, 0.0),
+                "x": (-0.05, 0.05),
+                "y": (-0.05, 0.05),
+                "yaw": (-0.4, 0.4),
             },
             "velocity_range": {},
-            "asset_cfg": SceneEntityCfg(
-                "object",
-                body_names="Object",
-            ),
+            "asset_cfg": SceneEntityCfg("object"),
         },
     )
 
@@ -229,30 +292,29 @@ class EventCfg:
 # -----------------------------------------------------------------------------
 # Reward 配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class RewardsCfg:
     """奖励配置。
 
-    当前暂时保留 Lift-Cube 奖励，只用于验证环境能跑。
-    后续 PushT 会替换成：
-    - TCP 靠近 T block
-    - T block 靠近 goal
-    - 成功重合奖励
-    - 动作平滑惩罚
+    旧的 Lift-Cube 奖励已经全部关掉。
+    新增 Push-T 奖励：
+    - 推杆 TCP 靠近 T-block
+    - T-block 靠近 goal tee
+    - T-block 朝向对齐 goal tee
+    - 成功额外奖励
     """
 
+    # 旧 Lift-Cube reward：全部关闭
     reaching_object = RewTerm(
         func=mdp.object_ee_distance,
         params={"std": 0.1},
-        weight=1.0,
+        weight=0.0,
     )
 
     lifting_object = RewTerm(
         func=mdp.object_is_lifted,
         params={"minimal_height": 0.04},
-        weight=15.0,
+        weight=0.0,
     )
 
     object_goal_tracking = RewTerm(
@@ -262,7 +324,7 @@ class RewardsCfg:
             "minimal_height": 0.04,
             "command_name": "object_pose",
         },
-        weight=16.0,
+        weight=0.0,
     )
 
     object_goal_tracking_fine_grained = RewTerm(
@@ -272,14 +334,61 @@ class RewardsCfg:
             "minimal_height": 0.04,
             "command_name": "object_pose",
         },
-        weight=5.0,
+        weight=0.0,
     )
 
+    # 推杆 TCP 靠近 T-block
+    tcp_object_distance = RewTerm(
+        func=tcp_object_distance_reward,
+        weight=2.0,
+        params={
+            "tcp_cfg": SceneEntityCfg("ee_frame"),
+            "object_cfg": SceneEntityCfg("object"),
+            "std": 0.15,
+        },
+    )
+
+    # T-block 靠近 goal tee
+    pusht_goal_distance = RewTerm(
+        func=object_goal_distance_reward,
+        weight=5.0,
+        params={
+            "object_cfg": SceneEntityCfg("object"),
+            "goal_cfg": SceneEntityCfg("goal_tee"),
+            "std": 0.25,
+        },
+    )
+
+    # T-block 朝向对齐 goal tee
+    pusht_goal_yaw = RewTerm(
+        func=object_goal_yaw_reward,
+        weight=2.0,
+        params={
+            "object_cfg": SceneEntityCfg("object"),
+            "goal_cfg": SceneEntityCfg("goal_tee"),
+            "std": 0.8,
+        },
+    )
+
+    # 成功时额外奖励
+    pusht_success = RewTerm(
+        func=object_goal_reached_reward,
+        weight=10.0,
+        params={
+            "object_cfg": SceneEntityCfg("object"),
+            "goal_cfg": SceneEntityCfg("goal_tee"),
+            "distance_threshold": 0.04,
+            "yaw_threshold": 0.35,
+        },
+    )
+
+    # 动作变化惩罚
     action_rate = RewTerm(
         func=mdp.action_rate_l2,
         weight=-1e-4,
     )
 
+    # 关节速度惩罚
     joint_vel = RewTerm(
         func=mdp.joint_vel_l2,
         weight=-1e-4,
@@ -290,8 +399,6 @@ class RewardsCfg:
 # -----------------------------------------------------------------------------
 # Termination 配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class TerminationsCfg:
     """终止条件配置。"""
@@ -302,7 +409,7 @@ class TerminationsCfg:
         time_out=True,
     )
 
-    # cube 掉落到桌面以下时终止
+    # T-block 掉落到桌面以下时终止
     object_dropping = DoneTerm(
         func=mdp.root_height_below_minimum,
         params={
@@ -311,17 +418,28 @@ class TerminationsCfg:
         },
     )
 
+    # 当前阶段先不强制成功终止。
+    # 如果 reward 能正常跑通，下一步再打开这个终止项。
+    success = DoneTerm(
+        func=success_termination,
+        params={
+            "object_cfg": SceneEntityCfg("object"),
+            "goal_cfg": SceneEntityCfg("goal_tee"),
+            "distance_threshold": 0.04,
+            "yaw_threshold": 0.35,
+        },
+    )
+
 
 # -----------------------------------------------------------------------------
 # Curriculum 配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class CurriculumCfg:
     """课程学习配置。
 
-    当前照搬 Lift-Cube，后续 PushT 可以删除或重写。
+    当前仍保留模板里的 action_rate / joint_vel curriculum。
+    后续如果训练不稳定，可以先删除 curriculum，减少变量。
     """
 
     action_rate = CurrTerm(
@@ -346,24 +464,9 @@ class CurriculumCfg:
 # -----------------------------------------------------------------------------
 # 主环境配置
 # -----------------------------------------------------------------------------
-
-
 @configclass
 class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
-    """Isaac PushT 环境配置。
-
-    当前版本：
-    - Franka Panda
-    - 桌子
-    - cube
-    - IK 末端绝对位姿控制
-    - Lift-Cube 奖励和终止逻辑
-
-    下一步：
-    - 把 cube 替换为 T block
-    - 加入 goal tee
-    - 把 lift reward 替换成 push reward
-    """
+    """Isaac PushT 环境配置。"""
 
     scene: ObjectTableSceneCfg = ObjectTableSceneCfg(
         num_envs=8,
@@ -384,14 +487,13 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
         # ---------------------------------------------------------------------
         # 基础仿真参数
         # ---------------------------------------------------------------------
-
         self.decimation = 2
         self.episode_length_s = 5.0
 
         self.sim.dt = 0.01
         self.sim.render_interval = self.decimation
 
-        # PhysX 参数，沿用 Lift-Cube 的稳定设置
+        # PhysX 参数
         self.sim.physx.bounce_threshold_velocity = 0.01
         self.sim.physx.gpu_found_lost_aggregate_pairs_capacity = 1024 * 1024 * 4
         self.sim.physx.gpu_total_aggregate_pairs_capacity = 16 * 1024
@@ -400,8 +502,6 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
         # ---------------------------------------------------------------------
         # Franka 机器人
         # ---------------------------------------------------------------------
-
-        # 使用高刚度 Franka 配置，IK 跟踪会更稳定。
         self.scene.robot = FRANKA_PANDA_HIGH_PD_CFG.replace(
             prim_path="{ENV_REGEX_NS}/Robot",
         )
@@ -409,7 +509,6 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
         # ---------------------------------------------------------------------
         # IK 末端控制
         # ---------------------------------------------------------------------
-
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(
             asset_name="robot",
             joint_names=["panda_joint.*"],
@@ -420,35 +519,54 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
                 ik_method="dls",
             ),
             body_offset=DifferentialInverseKinematicsActionCfg.OffsetCfg(
-                pos=[0.0, 0.0, 0.107],
+                pos=[0.0, 0.0, TCP_OFFSET_Z],
             ),
         )
 
-        # 夹爪动作。当前先保留，后续 PushT 会固定夹爪。
+        # Push-T 不需要夹爪开合，固定闭合
         self.actions.gripper_action = mdp.BinaryJointPositionActionCfg(
             asset_name="robot",
             joint_names=["panda_finger.*"],
-            open_command_expr={"panda_finger_.*": 0.04},
+            open_command_expr={"panda_finger_.*": 0.0},
             close_command_expr={"panda_finger_.*": 0.0},
         )
 
-        # Lift-Cube 的目标命令绑定在 panda_hand 上。
-        # PushT 后面会改成 TCP / push rod。
+        # 暂时保留 command 绑定，后续删除 CommandsCfg 时一起删掉
         self.commands.object_pose.body_name = "panda_hand"
 
         # ---------------------------------------------------------------------
-        # 当前操作物体：cube
+        # PushT 目标区域：goal tee
         # ---------------------------------------------------------------------
-
-        self.scene.object = RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Object",
+        self.scene.goal_tee = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/GoalTee",
             init_state=RigidObjectCfg.InitialStateCfg(
-                pos=[0.5, 0.0, 0.055],
+                pos=[0.50, 0.0, 0.01],
                 rot=[1.0, 0.0, 0.0, 0.0],
             ),
             spawn=UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/DexCube/dex_cube_instanceable.usd",
-                scale=(0.8, 0.8, 0.8),
+                usd_path=os.path.join(ASSETS_DIR, "goal_tee.usd"),
+                scale=(10.0, 10.0, 1.0),
+                rigid_props=RigidBodyPropertiesCfg(
+                    disable_gravity=True,
+                ),
+                collision_props=sim_utils.CollisionPropertiesCfg(
+                    collision_enabled=False,
+                ),
+            ),
+        )
+
+        # ---------------------------------------------------------------------
+        # 当前操作物体：T-block
+        # ---------------------------------------------------------------------
+        self.scene.object = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Object",
+            init_state=RigidObjectCfg.InitialStateCfg(
+                pos=[0.5, 0.0, 0.03],
+                rot=[1.0, 0.0, 0.0, 0.0],
+            ),
+            spawn=UsdFileCfg(
+                usd_path=os.path.join(ASSETS_DIR, "t_block.usd"),
+                scale=(10.0, 10.0, 10.0),
                 rigid_props=RigidBodyPropertiesCfg(
                     solver_position_iteration_count=16,
                     solver_velocity_iteration_count=1,
@@ -461,9 +579,8 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
         )
 
         # ---------------------------------------------------------------------
-        # 末端 frame 传感器
+        # TCP frame 传感器
         # ---------------------------------------------------------------------
-
         marker_cfg = FRAME_MARKER_CFG.copy()
         marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
         marker_cfg.prim_path = "/Visuals/FrameTransformer"
@@ -475,9 +592,9 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
             target_frames=[
                 FrameTransformerCfg.FrameCfg(
                     prim_path="{ENV_REGEX_NS}/Robot/panda_hand",
-                    name="end_effector",
+                    name="tcp",
                     offset=OffsetCfg(
-                        pos=[0.0, 0.0, 0.1034],
+                        pos=[0.0, 0.0, TCP_OFFSET_Z],
                     ),
                 ),
             ],
