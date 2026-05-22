@@ -1,16 +1,7 @@
 # Copyright (c) 2022-2026, The Isaac Lab Project Developers.
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Isaac PushT 环境配置文件。
-
-当前版本目标：
-1. 使用 Franka Panda 作为操作机械臂。
-2. 在桌面上放置可推动的 T-block。
-3. 在桌面上放置 goal tee 作为目标区域。
-4. 在 panda_hand 下方挂载 push stick，作为推动 T-block 的工具。
-5. 使用 IK 控制推杆末端 TCP。
-6. 使用自定义 Push-T reward 替换 Lift-Cube reward。
-"""
+"""Isaac PushT 环境配置文件。"""
 
 import os
 from dataclasses import MISSING
@@ -37,11 +28,10 @@ from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab_assets.robots.franka import FRANKA_PANDA_HIGH_PD_CFG
 
-# 暂时继续使用 Isaac Lab 官方 Lift 任务里已有的一些通用 MDP 函数，
-# 例如 joint_pos、joint_vel、last_action、time_out 等。
+# 继续复用 Isaac Lab 官方 MDP 里的通用函数
 import isaaclab_tasks.manager_based.manipulation.lift.mdp as mdp
 
-# 导入 Push-T 自定义奖励和终止函数。
+# Push-T 自定义 MDP 函数
 from .mdp.mdp_custom import (
     tcp_pose_w,
     object_pose_w,
@@ -60,7 +50,7 @@ from .mdp.mdp_custom import (
 BASE_DIR = os.path.dirname(__file__)
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 
-# PushT 推杆参数
+# 推杆参数
 STICK_RADIUS = 0.006
 STICK_HEIGHT = 0.18
 STICK_OFFSET_Z = 0.09
@@ -68,8 +58,12 @@ STICK_OFFSET_Z = 0.09
 TCP_BALL_RADIUS = 0.012
 TCP_BALL_OFFSET_Z = STICK_HEIGHT / 2
 
-# IK 控制点移动到推杆末端 TCP
+# IK 控制点移动到推杆末端
 TCP_OFFSET_Z = STICK_OFFSET_Z + TCP_BALL_OFFSET_Z
+
+# goal tee 初始位姿
+GOAL_TEE_POS = (0.75, 0.0, 0.01)
+GOAL_TEE_QUAT = (1.0, 0.0, 0.0, 0.0)
 
 
 # -----------------------------------------------------------------------------
@@ -77,18 +71,7 @@ TCP_OFFSET_Z = STICK_OFFSET_Z + TCP_BALL_OFFSET_Z
 # -----------------------------------------------------------------------------
 @configclass
 class ObjectTableSceneCfg(InteractiveSceneCfg):
-    """桌面操作场景。
-
-    当前包含：
-    - Franka 机器人
-    - 桌子
-    - 地面
-    - 灯光
-    - T-block
-    - goal tee
-    - push stick
-    - TCP frame 传感器
-    """
+    """桌面 Push-T 场景。"""
 
     # Franka 机器人
     robot: ArticulationCfg = MISSING
@@ -99,7 +82,7 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
     # 可推动的 T-block
     object: RigidObjectCfg = MISSING
 
-    # PushT 目标区域 goal tee
+    # goal tee：参考代码里用 RigidObjectCfg，并关闭重力和碰撞
     goal_tee: RigidObjectCfg = MISSING
 
     # 桌子
@@ -132,7 +115,7 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         ),
     )
 
-    # 推杆：固定在 panda_hand 下方
+    # 推杆：挂在 panda_hand 下面
     push_stick = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Robot/panda_hand/push_stick",
         init_state=AssetBaseCfg.InitialStateCfg(
@@ -152,7 +135,7 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         ),
     )
 
-    # TCP 小球：放在推杆末端，方便观察接触点
+    # 推杆末端 TCP 小球
     tcp_ball = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Robot/panda_hand/push_stick/tcp_ball",
         init_state=AssetBaseCfg.InitialStateCfg(
@@ -170,19 +153,13 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         ),
     )
 
+
 # -----------------------------------------------------------------------------
 # Action 配置
 # -----------------------------------------------------------------------------
 @configclass
 class ActionsCfg:
-    """动作空间配置。
-
-    arm_action：
-        使用 IK 控制推杆末端 TCP 位姿。
-
-    gripper_action：
-        Push-T 不需要夹爪开合，所以固定闭合。
-    """
+    """动作空间配置。"""
 
     arm_action: DifferentialInverseKinematicsActionCfg = MISSING
     gripper_action: mdp.BinaryJointPositionActionCfg = MISSING
@@ -193,23 +170,7 @@ class ActionsCfg:
 # -----------------------------------------------------------------------------
 @configclass
 class ObservationsCfg:
-    """观测配置。
-
-    当前 Push-T observation 包含：
-    - Franka 关节位置
-    - Franka 关节速度
-    - 推杆末端 TCP 位姿
-    - T-block 位姿
-    - goal tee 位姿
-    - 上一帧动作
-
-    这样策略可以知道：
-    1. 机器人当前状态
-    2. 推杆在哪里
-    3. T-block 在哪里
-    4. 目标区域在哪里
-    5. 上一步动作是什么
-    """
+    """Push-T observation。"""
 
     @configclass
     class PolicyCfg(ObsGroup):
@@ -221,22 +182,19 @@ class ObservationsCfg:
         # Franka 关节速度
         joint_vel = ObsTerm(func=mdp.joint_vel_rel)
 
-        # 推杆末端 TCP 的世界坐标位姿
-        # 返回 [x, y, z, qw, qx, qy, qz]
+        # 推杆 TCP 位姿
         tcp_pose = ObsTerm(
             func=tcp_pose_w,
             params={"sensor_cfg": SceneEntityCfg("ee_frame")},
         )
 
-        # T-block 的世界坐标位姿
-        # 返回 [x, y, z, qw, qx, qy, qz]
+        # T-block 位姿
         object_pose = ObsTerm(
             func=object_pose_w,
             params={"object_cfg": SceneEntityCfg("object")},
         )
 
-        # goal tee 的世界坐标位姿
-        # 返回 [x, y, z, qw, qx, qy, qz]
+        # goal tee 位姿
         goal_pose = ObsTerm(
             func=goal_pose_w,
             params={"goal_cfg": SceneEntityCfg("goal_tee")},
@@ -246,10 +204,7 @@ class ObservationsCfg:
         actions = ObsTerm(func=mdp.last_action)
 
         def __post_init__(self):
-            # 调试阶段先关闭观测噪声
             self.enable_corruption = False
-
-            # 把所有 observation term 拼成一个向量
             self.concatenate_terms = True
 
     policy: PolicyCfg = PolicyCfg()
@@ -262,7 +217,6 @@ class ObservationsCfg:
 class EventCfg:
     """reset 事件配置。"""
 
-    # 每个 episode 开始时，把场景恢复默认状态
     reset_all = EventTerm(
         func=mdp.reset_scene_to_default,
         mode="reset",
@@ -289,13 +243,7 @@ class EventCfg:
 # -----------------------------------------------------------------------------
 @configclass
 class RewardsCfg:
-    """
-    奖励配置
-    - 推杆 TCP 靠近 T-block
-    - T-block 靠近 goal tee
-    - T-block 朝向对齐 goal tee
-    - 成功额外奖励
-    """
+    """Push-T reward。"""
 
     # 推杆 TCP 靠近 T-block
     tcp_object_distance = RewTerm(
@@ -363,13 +311,13 @@ class RewardsCfg:
 class TerminationsCfg:
     """终止条件配置。"""
 
-    # episode 超时终止
+    # 超时终止
     time_out = DoneTerm(
         func=mdp.time_out,
         time_out=True,
     )
 
-    # T-block 掉落到桌面以下时终止
+    # T-block 掉下桌面终止
     object_dropping = DoneTerm(
         func=mdp.root_height_below_minimum,
         params={
@@ -378,8 +326,7 @@ class TerminationsCfg:
         },
     )
 
-    # 当前阶段先不强制成功终止。
-    # 如果 reward 能正常跑通，下一步再打开这个终止项。
+    # 成功终止
     success = DoneTerm(
         func=success_termination,
         params={
@@ -396,11 +343,7 @@ class TerminationsCfg:
 # -----------------------------------------------------------------------------
 @configclass
 class CurriculumCfg:
-    """课程学习配置。
-
-    当前仍保留模板里的 action_rate / joint_vel curriculum。
-    后续如果训练不稳定，可以先删除 curriculum，减少变量。
-    """
+    """课程学习配置。"""
 
     action_rate = CurrTerm(
         func=mdp.modify_reward_weight,
@@ -443,31 +386,23 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self):
         """环境初始化后的补充配置。"""
 
-        # ---------------------------------------------------------------------
-        # 基础仿真参数
-        # ---------------------------------------------------------------------
         self.decimation = 2
         self.episode_length_s = 5.0
 
         self.sim.dt = 0.01
         self.sim.render_interval = self.decimation
 
-        # PhysX 参数
         self.sim.physx.bounce_threshold_velocity = 0.01
         self.sim.physx.gpu_found_lost_aggregate_pairs_capacity = 1024 * 1024 * 4
         self.sim.physx.gpu_total_aggregate_pairs_capacity = 16 * 1024
         self.sim.physx.friction_correlation_distance = 0.00625
 
-        # ---------------------------------------------------------------------
-        # Franka 机器人
-        # ---------------------------------------------------------------------
+        # Franka
         self.scene.robot = FRANKA_PANDA_HIGH_PD_CFG.replace(
             prim_path="{ENV_REGEX_NS}/Robot",
         )
 
-        # ---------------------------------------------------------------------
-        # IK 末端控制
-        # ---------------------------------------------------------------------
+        # IK 控制推杆末端 TCP
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(
             asset_name="robot",
             joint_names=["panda_joint.*"],
@@ -482,7 +417,7 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
             ),
         )
 
-        # Push-T 不需要夹爪开合，固定闭合
+        # 固定夹爪闭合
         self.actions.gripper_action = mdp.BinaryJointPositionActionCfg(
             asset_name="robot",
             joint_names=["panda_finger.*"],
@@ -490,14 +425,12 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
             close_command_expr={"panda_finger_.*": 0.0},
         )
 
-        # ---------------------------------------------------------------------
-        # PushT 目标区域：goal tee
-        # ---------------------------------------------------------------------
+        # goal tee：刚体对象，但关闭重力和碰撞，用作固定目标区域
         self.scene.goal_tee = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/GoalTee",
             init_state=RigidObjectCfg.InitialStateCfg(
-                pos=[0.70, 0.0, 0.03],
-                rot=[1.0, 0.0, 0.0, 0.0],
+                pos=GOAL_TEE_POS,
+                rot=GOAL_TEE_QUAT,
             ),
             spawn=UsdFileCfg(
                 usd_path=os.path.join(ASSETS_DIR, "goal_tee.usd"),
@@ -511,9 +444,7 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
             ),
         )
 
-        # ---------------------------------------------------------------------
-        # 当前操作物体：T-block
-        # ---------------------------------------------------------------------
+        # T-block：被推动物体
         self.scene.object = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Object",
             init_state=RigidObjectCfg.InitialStateCfg(
@@ -534,9 +465,7 @@ class IsaacPushtEnvCfg(ManagerBasedRLEnvCfg):
             ),
         )
 
-        # ---------------------------------------------------------------------
         # TCP frame 传感器
-        # ---------------------------------------------------------------------
         marker_cfg = FRAME_MARKER_CFG.copy()
         marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
         marker_cfg.prim_path = "/Visuals/FrameTransformer"
@@ -564,9 +493,6 @@ class IsaacPushtEnvCfg_PLAY(IsaacPushtEnvCfg):
     def __post_init__(self):
         super().__post_init__()
 
-        # play 阶段环境数小一点，方便看画面
         self.scene.num_envs = 50
         self.scene.env_spacing = 2.5
-
-        # 调试阶段关闭观测扰动
         self.observations.policy.enable_corruption = False
